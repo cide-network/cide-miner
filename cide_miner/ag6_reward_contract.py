@@ -273,7 +273,7 @@ class AG6LiveRPCClient:
         url_chk = validate_public_rpc_url(self.rpc_url)
         if not url_chk.get("ok"):
             return {"ok": False, "error": url_chk.get("error", "RPC_URL_FORBIDDEN"), "url": self.rpc_url}
-        path_chk = validate_public_miner_rpc_path(path)
+        path_chk = validate_public_miner_rpc_path(path, method="GET")
         if not path_chk.get("ok"):
             return {"ok": False, "error": path_chk.get("error", "RPC_PATH_FORBIDDEN"), "path": path}
         url = f"{self.rpc_url}{path}"
@@ -302,7 +302,7 @@ class AG6LiveRPCClient:
         url_chk = validate_public_rpc_url(self.rpc_url)
         if not url_chk.get("ok"):
             return {"ok": False, "error": url_chk.get("error", "RPC_URL_FORBIDDEN"), "url": self.rpc_url}
-        path_chk = validate_public_miner_rpc_path(path)
+        path_chk = validate_public_miner_rpc_path(path, method="POST")
         if not path_chk.get("ok"):
             return {"ok": False, "error": path_chk.get("error", "RPC_PATH_FORBIDDEN"), "path": path}
         sec_chk = assert_zero_secret_material(payload)

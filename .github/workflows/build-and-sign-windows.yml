@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+env:
+  PYTHONHASHSEED: '0'
+  SOURCE_DATE_EPOCH: '1764720000'
+
 jobs:
   audit-and-test:
     runs-on: windows-latest
@@ -18,17 +22,17 @@ jobs:
       contents: read
     steps:
       - name: Checkout standalone CIDE Miner repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38 # v5.4.0
         with:
-          python-version: '3.11'
+          python-version: '3.11.9'
 
-      - name: Install OSI-audited dependencies
+      - name: Install hash-pinned OSI-audited dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt pytest
+          python -m pip install --require-hashes --no-deps -r requirements.txt
+          python -m pip install --require-hashes --no-deps -r requirements-build.txt
 
       - name: Security & Private Boundary Audit (Zero ag1_testnet_node_product / Zero Private Keys)
         shell: pwsh
@@ -42,7 +46,9 @@ jobs:
           Write-Host "BOUNDARY_AND_SECRET_AUDIT=PASS (0 violations)"
 
       - name: Run Standalone Miner & 10-Point Security Gate Tests
-        run: pytest -q
+        run: |
+          python tests/test_security_gate_10_points.py
+          pytest -q
 
   build-windows-x64:
     needs: audit-and-test
@@ -53,26 +59,26 @@ jobs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38 # v5.4.0
         with:
-          python-version: '3.11'
+          python-version: '3.11.9'
 
-      - name: Install dependencies + PyInstaller
+      - name: Install hash-pinned dependencies + PyInstaller
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt pyinstaller
+          python -m pip install --require-hashes --no-deps -r requirements.txt
+          python -m pip install --require-hashes --no-deps -r requirements-build.txt
 
       - name: Build Reproducible Unsigned Windows x64 Executable
         run: |
-          pyinstaller --noconfirm --onefile --windowed --name cide-miner-windows-x64 cide_miner/desktop_app.py
+          pyinstaller --noconfirm --clean --onefile --windowed --name cide-miner-windows-x64 cide_miner/desktop_app.py
           certutil -hashfile dist/cide-miner-windows-x64.exe SHA256 > dist/cide-miner-windows-x64.exe.sha256
 
       - name: Upload Unsigned Build Artifact
         id: upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: cide-miner-windows-x64-unsigned
           path: |
@@ -84,13 +90,12 @@ jobs:
   signpath-sign:
     needs: build-windows-x64
     if: startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_FOUNDATION_APPROVED == 'true'
-    environment: signpath-release
     runs-on: windows-latest
     permissions:
       contents: read
     steps:
       - name: Submit signing request to SignPath Foundation
-        uses: signpath/github-action-submit-signing-request@v1
+        uses: signpath/github-action-submit-signing-request@518229747122246032270341a0841522c40147f5 # v1.1.0
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}

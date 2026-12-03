@@ -1,8 +1,10 @@
 ﻿"""C10000047: CIDE PoW & PoS Manager Core Controller (OS Resource Limiting, Thermal Guard, 3 Wallet Connectors, Real PoW/PoS Integration)."""
 from __future__ import annotations
 
+import base64
 import ctypes
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -221,6 +223,44 @@ class WalletConnectionManager:
             f"{device_id}|{int(expires_at)}|{wallet_address.strip()}"
         ).encode("utf-8")
 
+    @staticmethod
+    def derive_canonical_cide1_address(pub_hex: str) -> str:
+        """AG1 canonical Ed25519 pub_hex -> cide1 address derivation:
+        'cide1' + sha256(bytes.fromhex(pub_hex)).hexdigest()[:40].
+        """
+        raw_hex = str(pub_hex or "").strip().lower()
+        if len(raw_hex) != 64:
+            raise ValueError("INVALID_ED25519_PUB_HEX_LENGTH")
+        pub_bytes = bytes.fromhex(raw_hex)
+        return "cide1" + hashlib.sha256(pub_bytes).hexdigest()[:40]
+
+    @classmethod
+    def derive_canonical_cide1_addresses(cls, pub_hex: str, *, chain_id: str = "cide-testnet-v5-private-4host") -> dict[str, str]:
+        """Derives all authorized canonical CIDE public addresses bound to an Ed25519 pub_hex:
+        - ag1_canonical: 'cide1' + sha256(pub_bytes)[:40]
+        - ag2_cide409_v1: 'cide1' + sha256(b'CIDE409_ADDR_V1\\x00' + pub_bytes)[:40]
+        - ag1_c54_testnet: 'cide1t' + base32(sha256(b'CIDE-TESTNET-ADDR-V1|' + pub_bytes)[:20]) + 6-char checksum
+        """
+        raw_hex = str(pub_hex or "").strip().lower()
+        if len(raw_hex) != 64:
+            raise ValueError("INVALID_ED25519_PUB_HEX_LENGTH")
+        pub_bytes = bytes.fromhex(raw_hex)
+        ag1_addr = "cide1" + hashlib.sha256(pub_bytes).hexdigest()[:40]
+        ag2_addr = "cide1" + hashlib.sha256(b"CIDE409_ADDR_V1\x00" + pub_bytes).hexdigest()[:40]
+        body_digest = hashlib.sha256(b"CIDE-TESTNET-ADDR-V1|" + pub_bytes).digest()[:20]
+        body_b32 = base64.b32encode(body_digest).decode("ascii").lower().rstrip("=")
+        out = {
+            "ag1_canonical": ag1_addr,
+            "ag2_cide409_v1": ag2_addr,
+        }
+        for cid_label, cid_val in (("ag1_c54_lab1", "cide-testnet-lab-1"), ("ag1_c54_chain", chain_id)):
+            chk_digest = hashlib.sha256(
+                b"CIDE-CHK|" + cid_val.encode("utf-8") + b"|" + body_b32.encode("ascii")
+            ).digest()[:4]
+            chk_b32 = base64.b32encode(chk_digest).decode("ascii").lower().rstrip("=")[:6]
+            out[cid_label] = f"cide1t{body_b32}{chk_b32}"
+        return out
+
     def confirm_qr_pairing(
         self,
         *,
@@ -232,32 +272,53 @@ class WalletConnectionManager:
         signature_hex: str | None = None,
         now_unix: int | None = None,
     ) -> dict[str, Any]:
-        """MINER-R124-04: Requires cryptographic Ed25519 ownership proof over the one-time LOGIN_ONLY QR challenge."""
+        """OSS-HIGH-01 & MINER-R124-04: Requires BOTH canonical pub_hex->cide1 derivation match
+        AND Ed25519 signature verification over the one-time LOGIN_ONLY QR challenge.
+        """
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
         if str(scope or "").strip().upper() != "LOGIN_ONLY":
-            return {"ok": False, "error": "QR_SCOPE_MUST_BE_LOGIN_ONLY"}
+            return {"ok": False, "error": "QR_SCOPE_MUST_BE_LOGIN_ONLY", "ed25519_ownership_verified": False}
         sess = self._qr_sessions.get(nonce)
         if not sess:
-            return {"ok": False, "error": "QR_SESSION_NOT_FOUND"}
+            return {"ok": False, "error": "QR_SESSION_NOT_FOUND", "ed25519_ownership_verified": False}
         if sess["used"]:
-            return {"ok": False, "error": "QR_SESSION_REPLAY_FORBIDDEN"}
+            return {"ok": False, "error": "QR_SESSION_REPLAY_FORBIDDEN", "ed25519_ownership_verified": False}
         now = int(time.time()) if now_unix is None else int(now_unix)
         if now > sess["expires_at"]:
-            return {"ok": False, "error": "QR_SESSION_EXPIRED"}
+            return {"ok": False, "error": "QR_SESSION_EXPIRED", "ed25519_ownership_verified": False}
         if chain_id != self.chain_id:
-            return {"ok": False, "error": "CHAIN_ID_MISMATCH"}
+            return {"ok": False, "error": "CHAIN_ID_MISMATCH", "ed25519_ownership_verified": False}
         try:
             addr = self._validate_public_address(wallet_address)
         except ValueError as exc:
-            return {"ok": False, "error": str(exc)}
+            return {"ok": False, "error": str(exc), "ed25519_ownership_verified": False}
 
         p_hex = str(pub_hex or "").strip().lower()
         s_hex = str(signature_hex or "").strip().lower()
         if not p_hex or not s_hex:
-            return {"ok": False, "error": "MISSING_ED25519_OWNERSHIP_PROOF"}
+            return {"ok": False, "error": "MISSING_ED25519_OWNERSHIP_PROOF", "ed25519_ownership_verified": False}
         if len(p_hex) != 64 or len(s_hex) != 128:
-            return {"ok": False, "error": "INVALID_ED25519_OWNERSHIP_PROOF_FORMAT"}
+            return {"ok": False, "error": "INVALID_ED25519_OWNERSHIP_PROOF_FORMAT", "ed25519_ownership_verified": False}
+
+        # OSS-HIGH-01: Cryptographically bind pub_hex to wallet_address using canonical AG1/AG2 derivation.
+        # Rejects any random attacker keypair signing a challenge for a victim's cide1 address.
+        try:
+            derived_map = self.derive_canonical_cide1_addresses(p_hex, chain_id=self.chain_id)
+        except Exception:
+            return {"ok": False, "error": "INVALID_ED25519_PUB_HEX_FORMAT", "ed25519_ownership_verified": False}
+        matched_scheme = ""
+        for scheme_name, cand_addr in derived_map.items():
+            if hmac.compare_digest(cand_addr, addr.lower()):
+                matched_scheme = scheme_name
+                break
+        if not matched_scheme:
+            return {
+                "ok": False,
+                "error": "PUBKEY_ADDRESS_DERIVATION_MISMATCH",
+                "ed25519_ownership_verified": False,
+            }
+
         msg = self.build_qr_ownership_challenge_message(
             chain_id=self.chain_id,
             nonce=nonce,
@@ -269,7 +330,7 @@ class WalletConnectionManager:
         try:
             Ed25519PublicKey.from_public_bytes(bytes.fromhex(p_hex)).verify(bytes.fromhex(s_hex), msg)
         except Exception:
-            return {"ok": False, "error": "INVALID_ED25519_OWNERSHIP_SIGNATURE"}
+            return {"ok": False, "error": "INVALID_ED25519_OWNERSHIP_SIGNATURE", "ed25519_ownership_verified": False}
 
         sess["used"] = True
         self.connected_address = addr

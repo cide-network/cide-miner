@@ -22,21 +22,21 @@ ALLOWED_PUBLIC_RPC_HOSTS: frozenset[str] = frozenset({
     "localhost",
 })
 
-# Restricted public mining & read-only status RPC paths ONLY.
+# OSS-HIGH-02: Exact 1:1 (HTTP method, path) allowlist matching AG6LiveRPCClient
+# and AG1's authorized mining/read-only RPC endpoints.
 # Financial tx signing/submission, vault, exchange, AI, NFT, and admin routes are FORBIDDEN.
-ALLOWED_PUBLIC_MINER_RPC_PATHS: tuple[str, ...] = (
-    "/v1/rpc/health",
-    "/v1/rpc/mining/status",
-    "/v1/rpc/mining/submit-pow-pos-work",
-    "/v1/rpc/mining/owner-approved-reward-policy",
-    "/v1/rpc/mining/exact-block-reward-schedule",
-    "/v1/rpc/pow-pos/verify-mining-header",
-    "/v1/rpc/pos/status",
-    "/v1/rpc/rewards/status",
-    "/v1/rpc/explorer/rewards",
-    "/v1/rpc/wallet/balance",
-    "/v1/rpc/account-summary",
-)
+ALLOWED_PUBLIC_MINER_RPC_METHODS: dict[str, frozenset[str]] = {
+    "/v1/rpc/health": frozenset({"GET"}),
+    "/v1/rpc/chain/status": frozenset({"GET"}),
+    "/v1/rpc/chain/identity": frozenset({"GET"}),
+    "/v1/rpc/mining/template": frozenset({"GET"}),
+    "/v1/rpc/mining/status": frozenset({"GET"}),
+    "/v1/rpc/mining/submit-contribution": frozenset({"POST"}),
+    "/v1/rpc/mining/submit-pow-pos-work": frozenset({"POST"}),
+    "/v1/rpc/wallet/balance": frozenset({"GET"}),
+    "/v1/rpc/explorer/rewards": frozenset({"GET"}),
+}
+ALLOWED_PUBLIC_MINER_RPC_PATHS: tuple[str, ...] = tuple(ALLOWED_PUBLIC_MINER_RPC_METHODS.keys())
 
 FORBIDDEN_FINANCIAL_OR_PRIVATE_PATHS: tuple[str, ...] = (
     "/v1/rpc/tx/submit",
@@ -102,14 +102,18 @@ def validate_public_rpc_url(url: str, *, allow_loopback: bool = True) -> dict[st
     return {"ok": True, "url": raw.rstrip("/"), "host": host, "is_local": is_local}
 
 
-def validate_public_miner_rpc_path(path: str) -> dict[str, Any]:
+def validate_public_miner_rpc_path(path: str, *, method: str = "GET") -> dict[str, Any]:
     clean = (path or "").split("?", 1)[0].strip()
+    norm_method = (method or "GET").strip().upper()
     for bad in FORBIDDEN_FINANCIAL_OR_PRIVATE_PATHS:
         if clean.startswith(bad):
             return {"ok": False, "error": f"FORBIDDEN_NON_MINER_RPC_PATH:{clean}"}
-    if not any(clean == p or clean.startswith(p + "/") for p in ALLOWED_PUBLIC_MINER_RPC_PATHS):
+    allowed_methods = ALLOWED_PUBLIC_MINER_RPC_METHODS.get(clean)
+    if allowed_methods is None:
         return {"ok": False, "error": f"RPC_PATH_NOT_IN_MINER_ALLOWLIST:{clean}"}
-    return {"ok": True, "path": clean}
+    if norm_method not in allowed_methods:
+        return {"ok": False, "error": f"RPC_METHOD_NOT_ALLOWED:{norm_method}:{clean}"}
+    return {"ok": True, "path": clean, "method": norm_method}
 
 
 def assert_zero_secret_material(payload: Any) -> dict[str, Any]:
