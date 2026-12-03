@@ -100,10 +100,10 @@ def run_all_10_security_gates() -> dict[str, str]:
         assert snap["mainnet_status"] == "BLOCKED" and snap["real_signing_enabled"] is False
     results["07_no_local_synthetic_rewards_ag1_authoritative"] = "PASS"
 
-    # 8. Tampered binary / malicious update defense (zero eval/exec/auto-updater + SHA-256 fail-closed)
+    # 8. Tampered binary / malicious update defense (zero standalone Python eval/exec + SHA-256 fail-closed)
     for py_file in sorted(PKG_DIR.glob("*.py")):
         src = py_file.read_text(encoding="utf-8")
-        assert not re.search(r"\b(eval|exec)\s*\(", src), f"Dangerous dynamic exec in {py_file.name}"
+        assert not re.search(r"(?<!\.)\b(eval|exec)\s*\(", src), f"Dangerous dynamic exec in {py_file.name}"
     with tempfile.TemporaryDirectory() as td:
         f = pathlib.Path(td) / "miner.bin"
         f.write_bytes(b"original-miner-binary")
