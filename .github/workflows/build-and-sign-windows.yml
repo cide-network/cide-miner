@@ -14,6 +14,8 @@ permissions:
 jobs:
   audit-and-test:
     runs-on: windows-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout standalone CIDE Miner repository
         uses: actions/checkout@v4
@@ -39,12 +41,14 @@ jobs:
           }
           Write-Host "BOUNDARY_AND_SECRET_AUDIT=PASS (0 violations)"
 
-      - name: Run Standalone Miner Unit Tests
+      - name: Run Standalone Miner & 10-Point Security Gate Tests
         run: pytest -q
 
   build-windows-x64:
     needs: audit-and-test
     runs-on: windows-latest
+    permissions:
+      contents: read
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
@@ -75,19 +79,15 @@ jobs:
             dist/cide-miner-windows-x64.exe
             dist/cide-miner-windows-x64.exe.sha256
 
-  # GATED: Remains strictly disabled until SignPath Foundation approves the OSS application
+  # GATED: Strictly disabled until SignPath Foundation approves the OSS application
   # and sets vars.SIGNPATH_FOUNDATION_APPROVED == 'true' with secrets.SIGNPATH_API_TOKEN.
   signpath-sign:
     needs: build-windows-x64
     if: startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_FOUNDATION_APPROVED == 'true'
     runs-on: windows-latest
+    permissions:
+      contents: read
     steps:
-      - name: Download unsigned artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: cide-miner-windows-x64-unsigned
-          path: dist
-
       - name: Submit signing request to SignPath Foundation
         uses: signpath/github-action-submit-signing-request@v1
         with:

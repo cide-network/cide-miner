@@ -177,13 +177,17 @@ class WalletConnectionManager:
         nonce = secrets.token_hex(16)
         now = int(time.time())
         exp = now + max(30, min(600, int(ttl_sec)))
-        qr_uri = f"cide://pair?chain_id={self.chain_id}&nonce={nonce}&device={self.single_active_device_id}&exp={exp}"
+        qr_uri = (
+            f"cide://pair?chain_id={self.chain_id}&nonce={nonce}"
+            f"&device={self.single_active_device_id}&exp={exp}&scope=LOGIN_ONLY"
+        )
         self._qr_sessions[nonce] = {
             "nonce": nonce,
             "expires_at": exp,
             "used": False,
             "chain_id": self.chain_id,
             "device_id": self.single_active_device_id,
+            "scope": "LOGIN_ONLY",
         }
         return {
             "ok": True,
@@ -191,6 +195,7 @@ class WalletConnectionManager:
             "device_id": self.single_active_device_id,
             "expires_at": exp,
             "qr_uri": qr_uri,
+            "scope": "LOGIN_ONLY",
             "single_use": True,
             "ed25519_ownership_proof_required": True,
         }
@@ -203,8 +208,12 @@ class WalletConnectionManager:
         device_id: str,
         expires_at: int,
         wallet_address: str,
+        scope: str = "LOGIN_ONLY",
     ) -> bytes:
-        return f"CIDE-QR-WALLET-OWNERSHIP-V1|{chain_id}|{nonce}|{device_id}|{int(expires_at)}|{wallet_address.strip()}".encode("utf-8")
+        return (
+            f"CIDE-QR-WALLET-OWNERSHIP-V1|{scope}|{chain_id}|{nonce}|"
+            f"{device_id}|{int(expires_at)}|{wallet_address.strip()}"
+        ).encode("utf-8")
 
     def confirm_qr_pairing(
         self,
@@ -212,13 +221,16 @@ class WalletConnectionManager:
         nonce: str,
         wallet_address: str,
         chain_id: str,
+        scope: str = "LOGIN_ONLY",
         pub_hex: str | None = None,
         signature_hex: str | None = None,
         now_unix: int | None = None,
     ) -> dict[str, Any]:
-        """MINER-R124-04: Requires cryptographic Ed25519 ownership proof over the one-time QR challenge."""
+        """MINER-R124-04: Requires cryptographic Ed25519 ownership proof over the one-time LOGIN_ONLY QR challenge."""
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
+        if str(scope or "").strip().upper() != "LOGIN_ONLY":
+            return {"ok": False, "error": "QR_SCOPE_MUST_BE_LOGIN_ONLY"}
         sess = self._qr_sessions.get(nonce)
         if not sess:
             return {"ok": False, "error": "QR_SESSION_NOT_FOUND"}
@@ -243,6 +255,7 @@ class WalletConnectionManager:
             device_id=str(sess["device_id"]),
             expires_at=int(sess["expires_at"]),
             wallet_address=addr,
+            scope="LOGIN_ONLY",
         )
         try:
             Ed25519PublicKey.from_public_bytes(bytes.fromhex(p_hex)).verify(bytes.fromhex(s_hex), msg)
@@ -258,6 +271,9 @@ class WalletConnectionManager:
             "address": addr,
             "pub_hex": p_hex,
             "chain_id": self.chain_id,
+            "scope": "LOGIN_ONLY",
+            "financial_signing_allowed": False,
+            "vault_unlock_allowed": False,
             "method": self.connection_method,
             "ed25519_ownership_verified": True,
             "single_active_device_policy": True,
@@ -337,6 +353,7 @@ class CIDEPoWPoSManagerController:
         self.rpc_client = AG6LiveRPCClient(
             rpc_url=primary_rpc,
             expected_chain_id=chain_id,
+            expected_genesis_hash="0f0c4b09d519be65c82c86f3fb40aa8aeb576e4432b7952bdf428ae7649ca6cf",
             network_profile=eff_profile,
         )
         self.rpc_breaker = PeerReconnectCircuitBreaker(peer_urls=list(dict.fromkeys(peers))) if peers else None

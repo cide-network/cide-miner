@@ -78,7 +78,11 @@ def validate_public_rpc_url(url: str, *, allow_loopback: bool = True) -> dict[st
     raw = (url or "").strip()
     if not raw:
         return {"ok": False, "error": "RPC_URL_EMPTY"}
+    if "mainnet" in raw.lower():
+        return {"ok": False, "error": "MAINNET_RPC_BLOCKED"}
     parsed = urlparse(raw)
+    if parsed.username or parsed.password:
+        return {"ok": False, "error": "RPC_URL_CREDENTIALS_FORBIDDEN"}
     scheme = (parsed.scheme or "").lower()
     host = (parsed.hostname or "").lower()
     if host not in ALLOWED_PUBLIC_RPC_HOSTS:
@@ -92,6 +96,8 @@ def validate_public_rpc_url(url: str, *, allow_loopback: bool = True) -> dict[st
     else:
         if scheme != "https":
             return {"ok": False, "error": "PUBLIC_RPC_REQUIRES_HTTPS_TLS"}
+        if parsed.port not in (None, 443):
+            return {"ok": False, "error": f"NON_STANDARD_PUBLIC_RPC_PORT_FORBIDDEN:{parsed.port}"}
     return {"ok": True, "url": raw.rstrip("/"), "host": host, "is_local": is_local}
 
 
@@ -117,3 +123,27 @@ def assert_zero_secret_material(payload: Any) -> dict[str, Any]:
         if len(words) in (12, 24):
             return {"ok": False, "error": "FORBIDDEN_MNEMONIC_PHRASE_REJECTED"}
     return {"ok": True}
+
+
+def verify_artifact_sha256(file_path: str, expected_sha256: str) -> dict[str, Any]:
+    """Fail-closed SHA-256 integrity verifier against tampered binaries or malicious updates."""
+    import hashlib
+    from pathlib import Path
+
+    p = Path(file_path)
+    exp = (expected_sha256 or "").strip().lower()
+    if not p.is_file() or len(exp) != 64:
+        return {"ok": False, "error": "INVALID_ARTIFACT_OR_EXPECTED_SHA256"}
+    h = hashlib.sha256()
+    with p.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    actual = h.hexdigest().lower()
+    if actual != exp:
+        return {
+            "ok": False,
+            "error": "ARTIFACT_SHA256_MISMATCH_TAMPER_DETECTED",
+            "expected": exp,
+            "actual": actual,
+        }
+    return {"ok": True, "sha256": actual}
