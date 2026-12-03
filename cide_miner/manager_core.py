@@ -5,6 +5,7 @@ import ctypes
 import hashlib
 import json
 import os
+import re
 import secrets
 import threading
 import time
@@ -165,12 +166,17 @@ class WalletConnectionManager:
 
     @staticmethod
     def _validate_public_address(address: str) -> str:
-        addr = address.strip()
+        addr = str(address or "").strip()
         low = addr.lower()
-        if not addr or any(ch.isspace() for ch in addr) or len(addr) < 4:
-            raise ValueError("INVALID_WALLET_ADDRESS")
         if any(s in low for s in FORBIDDEN_WALLET_SECRETS):
             raise ValueError("PRIVATE_KEY_OR_SEED_UPLOAD_FORBIDDEN")
+        words = [w for w in addr.split() if w.isalpha()]
+        if len(words) in (12, 24):
+            raise ValueError("PRIVATE_KEY_OR_SEED_UPLOAD_FORBIDDEN")
+        if re.fullmatch(r"[0-9a-fA-F]{64}|[0-9a-fA-F]{128}", addr):
+            raise ValueError("RAW_PRIVATE_KEY_HEX_FORBIDDEN")
+        if not re.fullmatch(r"cide1[0-9a-z]{16,64}", addr):
+            raise ValueError("INVALID_PUBLIC_CIDE1_ADDRESS")
         return addr
 
     def create_qr_pairing_session(self, *, ttl_sec: int = 180) -> dict[str, Any]:
@@ -241,7 +247,10 @@ class WalletConnectionManager:
             return {"ok": False, "error": "QR_SESSION_EXPIRED"}
         if chain_id != self.chain_id:
             return {"ok": False, "error": "CHAIN_ID_MISMATCH"}
-        addr = self._validate_public_address(wallet_address)
+        try:
+            addr = self._validate_public_address(wallet_address)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
 
         p_hex = str(pub_hex or "").strip().lower()
         s_hex = str(signature_hex or "").strip().lower()
@@ -272,6 +281,8 @@ class WalletConnectionManager:
             "pub_hex": p_hex,
             "chain_id": self.chain_id,
             "scope": "LOGIN_ONLY",
+            "transfer_authority": False,
+            "vault_authority": False,
             "financial_signing_allowed": False,
             "vault_unlock_allowed": False,
             "method": self.connection_method,
@@ -282,7 +293,10 @@ class WalletConnectionManager:
     def connect_manual_address(self, *, wallet_address: str, chain_id: str) -> dict[str, Any]:
         if chain_id != self.chain_id:
             return {"ok": False, "error": "CHAIN_ID_MISMATCH"}
-        addr = self._validate_public_address(wallet_address)
+        try:
+            addr = self._validate_public_address(wallet_address)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
         self.connected_address = addr
         self.connection_method = "MANUAL_PUBLIC_ADDRESS"
         return {"ok": True, "address": addr, "chain_id": self.chain_id, "method": self.connection_method, "pow_private_key_required": False}

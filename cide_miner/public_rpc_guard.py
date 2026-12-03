@@ -8,6 +8,7 @@ Enforces:
 """
 from __future__ import annotations
 
+import re
 import ssl
 from typing import Any
 from urllib.parse import urlparse
@@ -96,7 +97,7 @@ def validate_public_rpc_url(url: str, *, allow_loopback: bool = True) -> dict[st
     else:
         if scheme != "https":
             return {"ok": False, "error": "PUBLIC_RPC_REQUIRES_HTTPS_TLS"}
-        if parsed.port not in (None, 443):
+        if parsed.port not in (None, 443, 8443):
             return {"ok": False, "error": f"NON_STANDARD_PUBLIC_RPC_PORT_FORBIDDEN:{parsed.port}"}
     return {"ok": True, "url": raw.rstrip("/"), "host": host, "is_local": is_local}
 
@@ -117,11 +118,34 @@ def assert_zero_secret_material(payload: Any) -> dict[str, Any]:
     for bad in FORBIDDEN_SECRET_FIELDS:
         if bad in text:
             return {"ok": False, "error": f"FORBIDDEN_SECRET_MATERIAL_DETECTED:{bad}"}
-    # Detect 12-word or 24-word raw mnemonic strings passed directly
-    if isinstance(payload, str):
-        words = [w for w in payload.strip().split() if w.isalpha()]
-        if len(words) in (12, 24):
-            return {"ok": False, "error": "FORBIDDEN_MNEMONIC_PHRASE_REJECTED"}
+
+    def _scan_values(obj: Any) -> str | None:
+        if isinstance(obj, str):
+            stripped = obj.strip()
+            words = [w for w in stripped.split() if w.isalpha()]
+            if len(words) in (12, 24):
+                return "FORBIDDEN_MNEMONIC_PHRASE_REJECTED"
+            if re.fullmatch(r"[0-9a-fA-F]{64}|[0-9a-fA-F]{128}", stripped):
+                return "FORBIDDEN_RAW_HEX_KEY_MATERIAL_REJECTED"
+            return None
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                if str(k).lower() in ("pub_hex", "signature_hex", "sha256", "block_hash", "hash"):
+                    continue
+                hit = _scan_values(v)
+                if hit:
+                    return hit
+            return None
+        if isinstance(obj, (list, tuple, set)):
+            for item in obj:
+                hit = _scan_values(item)
+                if hit:
+                    return hit
+        return None
+
+    hit = _scan_values(payload)
+    if hit:
+        return {"ok": False, "error": hit}
     return {"ok": True}
 
 
