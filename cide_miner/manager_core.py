@@ -342,6 +342,7 @@ class WalletConnectionManager:
             "pub_hex": p_hex,
             "chain_id": self.chain_id,
             "scope": "LOGIN_ONLY",
+            "qr_permission_scope": "LOGIN_ONLY",
             "transfer_authority": False,
             "vault_authority": False,
             "financial_signing_allowed": False,
