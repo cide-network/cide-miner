@@ -71,6 +71,10 @@ class TestPublicReleaseFinalSecurityGate(unittest.TestCase):
         self.assertTrue(sess["ok"])
         priv = Ed25519PrivateKey.generate()
         attacker = Ed25519PrivateKey.generate()
+        victim_pub_hex = priv.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
+        victim_addr = WalletConnectionManager.derive_canonical_cide1_address(victim_pub_hex)
+        alt_pub_hex = attacker.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
+        alt_addr = WalletConnectionManager.derive_canonical_cide1_address(alt_pub_hex)
 
         pub_hex, sig_hex = _sign_qr_challenge(
             priv,
@@ -78,52 +82,55 @@ class TestPublicReleaseFinalSecurityGate(unittest.TestCase):
             nonce=sess["nonce"],
             device_id=sess["device_id"],
             expires_at=sess["expires_at"],
-            wallet_address=VALID_CIDE_ADDR,
+            wallet_address=victim_addr,
         )
 
         # 1a. Missing proof rejected
         r_missing = mgr.confirm_qr_pairing(
             nonce=sess["nonce"],
-            wallet_address=VALID_CIDE_ADDR,
+            wallet_address=victim_addr,
             chain_id=mgr.chain_id,
         )
         self.assertFalse(r_missing["ok"])
+        self.assertIs(r_missing.get("ed25519_ownership_verified"), False)
         self.assertEqual(r_missing["error"], "MISSING_ED25519_OWNERSHIP_PROOF")
 
-        # 1b. QR address substitution attack (valid sig for VALID_CIDE_ADDR submitted with ALT_CIDE_ADDR)
+        # 1b. QR address substitution attack (valid sig for victim_addr submitted with alt_addr)
         r_subst = mgr.confirm_qr_pairing(
             nonce=sess["nonce"],
-            wallet_address=ALT_CIDE_ADDR,
+            wallet_address=alt_addr,
             chain_id=mgr.chain_id,
             pub_hex=pub_hex,
             signature_hex=sig_hex,
         )
         self.assertFalse(r_subst["ok"])
-        self.assertEqual(r_subst["error"], "INVALID_ED25519_OWNERSHIP_SIGNATURE")
+        self.assertIs(r_subst.get("ed25519_ownership_verified"), False)
+        self.assertEqual(r_subst["error"], "PUBKEY_ADDRESS_DERIVATION_MISMATCH")
 
-        # 1c. Spoofed key / wrong signature rejected
-        atk_pub, _ = _sign_qr_challenge(
+        # 1c. OSS-HIGH-01: Attacker signs challenge with attacker's OWN valid Ed25519 key for victim's cide1 address!
+        atk_pub, atk_sig_for_victim = _sign_qr_challenge(
             attacker,
             chain_id=mgr.chain_id,
             nonce=sess["nonce"],
             device_id=sess["device_id"],
             expires_at=sess["expires_at"],
-            wallet_address=VALID_CIDE_ADDR,
+            wallet_address=victim_addr,
         )
         r_spoof = mgr.confirm_qr_pairing(
             nonce=sess["nonce"],
-            wallet_address=VALID_CIDE_ADDR,
+            wallet_address=victim_addr,
             chain_id=mgr.chain_id,
             pub_hex=atk_pub,
-            signature_hex=sig_hex,
+            signature_hex=atk_sig_for_victim,
         )
         self.assertFalse(r_spoof["ok"])
-        self.assertEqual(r_spoof["error"], "INVALID_ED25519_OWNERSHIP_SIGNATURE")
+        self.assertIs(r_spoof.get("ed25519_ownership_verified"), False)
+        self.assertEqual(r_spoof["error"], "PUBKEY_ADDRESS_DERIVATION_MISMATCH")
 
         # 1d. Chain ID mismatch rejected
         r_chain = mgr.confirm_qr_pairing(
             nonce=sess["nonce"],
-            wallet_address=VALID_CIDE_ADDR,
+            wallet_address=victim_addr,
             chain_id="cide-mainnet-fake",
             pub_hex=pub_hex,
             signature_hex=sig_hex,
@@ -134,7 +141,7 @@ class TestPublicReleaseFinalSecurityGate(unittest.TestCase):
         # 1e. Expired QR session rejected
         r_exp = mgr.confirm_qr_pairing(
             nonce=sess["nonce"],
-            wallet_address=VALID_CIDE_ADDR,
+            wallet_address=victim_addr,
             chain_id=mgr.chain_id,
             pub_hex=pub_hex,
             signature_hex=sig_hex,
@@ -143,19 +150,20 @@ class TestPublicReleaseFinalSecurityGate(unittest.TestCase):
         self.assertFalse(r_exp["ok"])
         self.assertEqual(r_exp["error"], "QR_SESSION_EXPIRED")
 
-        # 1f. Valid one-time confirmation succeeds, then replay is rejected
+        # 1f. Valid one-time confirmation with matching canonical cide1 address succeeds, then replay is rejected
         r_ok = mgr.confirm_qr_pairing(
             nonce=sess["nonce"],
-            wallet_address=VALID_CIDE_ADDR,
+            wallet_address=victim_addr,
             chain_id=mgr.chain_id,
             pub_hex=pub_hex,
             signature_hex=sig_hex,
             now_unix=sess["expires_at"] - 10,
         )
         self.assertTrue(r_ok["ok"])
+        self.assertIs(r_ok["ed25519_ownership_verified"], True)
         r_replay = mgr.confirm_qr_pairing(
             nonce=sess["nonce"],
-            wallet_address=VALID_CIDE_ADDR,
+            wallet_address=victim_addr,
             chain_id=mgr.chain_id,
             pub_hex=pub_hex,
             signature_hex=sig_hex,
@@ -198,6 +206,9 @@ class TestPublicReleaseFinalSecurityGate(unittest.TestCase):
     def test_03_login_only_scope_strictly_enforced(self) -> None:
         mgr = WalletConnectionManager()
         priv = Ed25519PrivateKey.generate()
+        pub_raw = priv.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
+        derived_addrs = WalletConnectionManager.derive_canonical_cide1_addresses(pub_raw, chain_id=mgr.chain_id)
+        legit_addr = derived_addrs["ag1_canonical"]
         for forbidden_scope in ("TRANSFER", "VAULT", "ADMIN", "SIGN_TX", "WITHDRAW", ""):
             sess = mgr.create_qr_pairing_session(ttl_sec=120)
             self.assertIn("scope=LOGIN_ONLY", sess["qr_uri"])
@@ -207,12 +218,12 @@ class TestPublicReleaseFinalSecurityGate(unittest.TestCase):
                 nonce=sess["nonce"],
                 device_id=sess["device_id"],
                 expires_at=sess["expires_at"],
-                wallet_address=VALID_CIDE_ADDR,
+                wallet_address=legit_addr,
                 scope=forbidden_scope or "LOGIN_ONLY",
             )
             res = mgr.confirm_qr_pairing(
                 nonce=sess["nonce"],
-                wallet_address=VALID_CIDE_ADDR,
+                wallet_address=legit_addr,
                 chain_id=mgr.chain_id,
                 scope=forbidden_scope,
                 pub_hex=pub_hex,
@@ -221,29 +232,32 @@ class TestPublicReleaseFinalSecurityGate(unittest.TestCase):
             self.assertFalse(res["ok"])
             self.assertEqual(res["error"], "QR_SCOPE_MUST_BE_LOGIN_ONLY")
 
-        sess = mgr.create_qr_pairing_session(ttl_sec=120)
-        pub_hex, sig_hex = _sign_qr_challenge(
-            priv,
-            chain_id=mgr.chain_id,
-            nonce=sess["nonce"],
-            device_id=sess["device_id"],
-            expires_at=sess["expires_at"],
-            wallet_address=VALID_CIDE_ADDR,
-        )
-        ok_res = mgr.confirm_qr_pairing(
-            nonce=sess["nonce"],
-            wallet_address=VALID_CIDE_ADDR,
-            chain_id=mgr.chain_id,
-            scope="LOGIN_ONLY",
-            pub_hex=pub_hex,
-            signature_hex=sig_hex,
-        )
-        self.assertTrue(ok_res["ok"])
-        self.assertEqual(ok_res["scope"], "LOGIN_ONLY")
-        self.assertIs(ok_res["transfer_authority"], False)
-        self.assertIs(ok_res["vault_authority"], False)
-        self.assertIs(ok_res["financial_signing_allowed"], False)
-        self.assertIs(ok_res["vault_unlock_allowed"], False)
+        # Verify all canonical CIDE address derivations (AG1 canonical, AG2 CIDE409_V1, AG1 C54 testnet) pair cleanly
+        for scheme_name in ("ag1_canonical", "ag2_cide409_v1", "ag1_c54_lab1"):
+            cand_addr = derived_addrs[scheme_name]
+            sess = mgr.create_qr_pairing_session(ttl_sec=120)
+            pub_hex, sig_hex = _sign_qr_challenge(
+                priv,
+                chain_id=mgr.chain_id,
+                nonce=sess["nonce"],
+                device_id=sess["device_id"],
+                expires_at=sess["expires_at"],
+                wallet_address=cand_addr,
+            )
+            ok_res = mgr.confirm_qr_pairing(
+                nonce=sess["nonce"],
+                wallet_address=cand_addr,
+                chain_id=mgr.chain_id,
+                scope="LOGIN_ONLY",
+                pub_hex=pub_hex,
+                signature_hex=sig_hex,
+            )
+            self.assertTrue(ok_res["ok"], f"Canonical scheme {scheme_name} failed: {ok_res}")
+            self.assertEqual(ok_res["scope"], "LOGIN_ONLY")
+            self.assertIs(ok_res["transfer_authority"], False)
+            self.assertIs(ok_res["vault_authority"], False)
+            self.assertIs(ok_res["financial_signing_allowed"], False)
+            self.assertIs(ok_res["vault_unlock_allowed"], False)
 
     def test_04_private_key_seed_and_financial_signing_impossible(self) -> None:
         self.assertFalse(assert_zero_secret_material({"private_key": "deadbeef"})["ok"])
@@ -445,6 +459,51 @@ class TestPublicReleaseFinalSecurityGate(unittest.TestCase):
         build_section, sign_section = wf.split("signpath-sign:", 1)
         self.assertNotIn("${{ secrets.SIGNPATH_API_TOKEN }}", build_section)
         self.assertIn("${{ secrets.SIGNPATH_API_TOKEN }}", sign_section)
+
+        # OSS-MED-01: Every GitHub Action must be pinned to a full 40-char commit SHA
+        uses_refs = re.findall(r"uses:\s*([^\s#]+)", wf)
+        self.assertGreaterEqual(len(uses_refs), 5)
+        for ref in uses_refs:
+            self.assertRegex(
+                ref,
+                r"^[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+@[0-9a-f]{40}$",
+                f"GitHub Action not pinned to 40-char commit SHA: {ref}",
+            )
+        # OSS-MED-01: Reproducible build env & --require-hashes enforcement
+        self.assertIn("SOURCE_DATE_EPOCH:", wf)
+        self.assertIn("PYTHONHASHSEED:", wf)
+        self.assertIn("--require-hashes", wf)
+        for req_name in ("requirements.txt", "requirements-build.txt"):
+            req_text = (REPO_ROOT / req_name).read_text(encoding="utf-8")
+            self.assertIn("==", req_text, f"{req_name} missing exact version pins")
+            self.assertIn("--hash=sha256:", req_text, f"{req_name} missing SHA-256 hashes")
+        self.assertIn("pyinstaller==", (REPO_ROOT / "requirements-build.txt").read_text(encoding="utf-8"))
+
+    def test_11_oss_high_02_exact_rpc_method_and_path_parity(self) -> None:
+        # Exact (method, path) matches for AG6LiveRPCClient + AG1 mining RPC
+        self.assertTrue(validate_public_miner_rpc_path("/v1/rpc/chain/status", method="GET")["ok"])
+        self.assertTrue(validate_public_miner_rpc_path("/v1/rpc/mining/template", method="GET")["ok"])
+        self.assertTrue(validate_public_miner_rpc_path("/v1/rpc/mining/submit-contribution", method="POST")["ok"])
+        self.assertTrue(validate_public_miner_rpc_path("/v1/rpc/wallet/balance?account=cide1test", method="GET")["ok"])
+        self.assertTrue(validate_public_miner_rpc_path("/v1/rpc/explorer/rewards?account=cide1test", method="GET")["ok"])
+
+        # Wrong HTTP methods must fail closed
+        self.assertFalse(validate_public_miner_rpc_path("/v1/rpc/wallet/balance", method="POST")["ok"])
+        self.assertFalse(validate_public_miner_rpc_path("/v1/rpc/mining/template", method="POST")["ok"])
+        self.assertFalse(validate_public_miner_rpc_path("/v1/rpc/mining/submit-contribution", method="GET")["ok"])
+
+        # Legitimate PoW share payload with public block hashes must pass zero-secret check
+        self.assertTrue(
+            assert_zero_secret_material(
+                {
+                    "chain_id": "cide-testnet-v5-private-4host",
+                    "genesis_hash": "0" * 64,
+                    "prev_hash": "1" * 64,
+                    "pow_hash": "00" + "2" * 62,
+                    "wallet_address": VALID_CIDE_ADDR,
+                }
+            )["ok"]
+        )
 
     def test_10_wallet_and_blockchain_core_strictly_isolated(self) -> None:
         forbidden_private_refs = (

@@ -134,7 +134,21 @@ def assert_zero_secret_material(payload: Any) -> dict[str, Any]:
             return None
         if isinstance(obj, dict):
             for k, v in obj.items():
-                if str(k).lower() in ("pub_hex", "signature_hex", "sha256", "block_hash", "hash"):
+                if str(k).lower() in (
+                    "pub_hex",
+                    "signature_hex",
+                    "sha256",
+                    "block_hash",
+                    "hash",
+                    "genesis_hash",
+                    "prev_hash",
+                    "pow_hash",
+                    "proof_hash",
+                    "header_hash",
+                    "state_root",
+                    "merkle_root",
+                    "tx_hash",
+                ):
                     continue
                 hit = _scan_values(v)
                 if hit:

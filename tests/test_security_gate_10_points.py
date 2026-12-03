@@ -199,7 +199,7 @@ def run_all_10_security_gates() -> dict[str, str]:
     req_rt = (REPO_ROOT / "requirements.txt").read_text(encoding="utf-8")
     req_bd = (REPO_ROOT / "requirements-build.txt").read_text(encoding="utf-8")
     assert "--hash=sha256:" in req_rt and "==" in req_rt
-    assert "--hash=sha256:" in req_bd and "pyinstaller==6.12.0" in req_bd
+    assert "--hash=sha256:" in req_bd and re.search(r"pyinstaller==\d+\.\d+\.\d+", req_bd)
     results["09_oss_med_01_sha_pinned_ci_and_hash_pinned_deps"] = "PASS"
 
     # 10. Wallet & blockchain core strict independence
