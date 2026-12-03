@@ -39,8 +39,9 @@ def test_restricted_public_rpc_allowlist_and_secret_rejection() -> None:
     assert validate_public_rpc_url("http://rpc.cidenetwork.com")["ok"] is False
     assert validate_public_rpc_url("http://100.64.60.11:29981")["ok"] is False
 
-    assert validate_public_miner_rpc_path("/v1/rpc/mining/status")["ok"] is True
-    assert validate_public_miner_rpc_path("/v1/rpc/mining/submit-pow-pos-work")["ok"] is True
+    assert validate_public_miner_rpc_path("/v1/rpc/mining/status", method="GET")["ok"] is True
+    assert validate_public_miner_rpc_path("/v1/rpc/mining/submit-pow-pos-work", method="POST")["ok"] is True
+    assert validate_public_miner_rpc_path("/v1/rpc/mining/submit-pow-pos-work", method="GET")["ok"] is False
     assert validate_public_miner_rpc_path("/v1/rpc/tx/submit")["ok"] is False
     assert validate_public_miner_rpc_path("/v1/rpc/vault/balance")["ok"] is False
     assert validate_public_miner_rpc_path("/v1/rpc/dex/swap/quote")["ok"] is False
