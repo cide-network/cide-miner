@@ -7,7 +7,7 @@
 Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
 
 ## Scope of Signed Artifacts
-Only the standalone, open-source **CIDE Miner** desktop client (`cide-miner-windows-x64.exe` and accompanying SHA-256 checksums) built directly from this public repository (`cide-miner-public`) under the **Apache License 2.0** is in scope.
+Only the standalone, open-source **CIDE Miner** desktop client (`cide-miner-windows-x64.exe` and accompanying SHA-256 checksums) built directly from this public repository (`https://github.com/cide-network/cide-miner`) under the **Apache License 2.0** is in scope.
 
 Explicitly **OUT OF SCOPE** (closed/private and not part of this repository):
 - CIDE Network validator/node backend (`ag1_testnet_node_product`)
