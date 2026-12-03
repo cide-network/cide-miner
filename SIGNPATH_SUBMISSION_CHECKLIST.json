@@ -1,0 +1,41 @@
+{
+  "schema": "CIDE_MINER_SIGNPATH_FOUNDATION_INTEGRATION/V1",
+  "generated_at_utc": "2026-12-03T20:33:00Z",
+  "standalone_repo_path": "D:\\CIDE-CODEX\\CIDE-MINER-PUBLIC",
+  "license": "Apache-2.0 (OSI-Approved)",
+  "signpath_status": "PREPARED_NOT_SUBMITTED_NOT_APPROVED_NO_CERTIFICATE_ISSUED",
+  "certificate_issued": false,
+  "signing_approved": false,
+  "scope_isolation": {
+    "included": [
+      "Standalone CIDE Miner desktop client (cide_miner/)"
+    ],
+    "strictly_excluded_and_closed": [
+      "ag1_testnet_node_product",
+      "CIDE Network validator/node backend",
+      "CIDE Wallet",
+      "CIDE X Exchange",
+      "CIDE TRUST",
+      "CIDE AI",
+      "NFT Marketplace",
+      "Token Studio"
+    ]
+  },
+  "security_and_compliance_checks": {
+    "ag1_testnet_node_product_imports": 0,
+    "ed25519_private_key_usage": 0,
+    "seed_or_24_word_mnemonic_access": "BLOCKED",
+    "financial_tx_signing_access": "BLOCKED",
+    "private_wireguard_ips_in_source": 0,
+    "restricted_public_rpc_allowlist_enforced": true,
+    "wallet_qr_pairing_and_mining_preserved": true,
+    "osi_license_audit_pass": true,
+    "existing_miner_exe_preserved_untouched": true
+  },
+  "owner_actions_required_for_signpath_approval": [
+    "Create public GitHub repository (e.g. github.com/<ORG>/cide-miner) and push D:\\CIDE-CODEX\\CIDE-MINER-PUBLIC",
+    "Publish initial unsigned baseline GitHub Release via .github/workflows/build-and-sign-windows.yml",
+    "Submit SignPath Foundation Open Source application using SIGNPATH_FOUNDATION_APPLICATION.md and CODE_SIGNING_POLICY.md",
+    "Wait for SignPath Foundation review & certificate issuance before enabling signpath-sign workflow job"
+  ]
+}

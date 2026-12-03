@@ -1,0 +1,119 @@
+"""Restricted Public RPC Allowlist & Non-Custodial Security Guard (Apache-2.0).
+
+Enforces:
+1. Only public CIDE Network RPC endpoints (or explicit local loopback for testing).
+2. Only strictly allowlisted mining & read-only status/reward/balance RPC paths.
+3. Zero access to private keys, seed phrases, 24-word mnemonics, or financial signing.
+4. Strict TLS 1.2+ certificate verification on all HTTPS connections.
+"""
+from __future__ import annotations
+
+import ssl
+from typing import Any
+from urllib.parse import urlparse
+
+DEFAULT_PUBLIC_RPC_URL = "https://rpc.cidenetwork.com"
+ALLOWED_PUBLIC_RPC_HOSTS: frozenset[str] = frozenset({
+    "rpc.cidenetwork.com",
+    "cidenetwork.com",
+    "www.cidenetwork.com",
+    "127.0.0.1",
+    "localhost",
+})
+
+# Restricted public mining & read-only status RPC paths ONLY.
+# Financial tx signing/submission, vault, exchange, AI, NFT, and admin routes are FORBIDDEN.
+ALLOWED_PUBLIC_MINER_RPC_PATHS: tuple[str, ...] = (
+    "/v1/rpc/health",
+    "/v1/rpc/mining/status",
+    "/v1/rpc/mining/submit-pow-pos-work",
+    "/v1/rpc/mining/owner-approved-reward-policy",
+    "/v1/rpc/mining/exact-block-reward-schedule",
+    "/v1/rpc/pow-pos/verify-mining-header",
+    "/v1/rpc/pos/status",
+    "/v1/rpc/rewards/status",
+    "/v1/rpc/explorer/rewards",
+    "/v1/rpc/wallet/balance",
+    "/v1/rpc/account-summary",
+)
+
+FORBIDDEN_FINANCIAL_OR_PRIVATE_PATHS: tuple[str, ...] = (
+    "/v1/rpc/tx/submit",
+    "/v1/rpc/tx/prepare",
+    "/v1/rpc/transfer",
+    "/v1/rpc/dex/",
+    "/v1/rpc/vault/",
+    "/v1/rpc/nft/",
+    "/v1/rpc/tokens/",
+    "/v1/rpc/admin/",
+    "/api/v51/exchange",
+    "/api/v51/ai",
+)
+
+FORBIDDEN_SECRET_FIELDS: tuple[str, ...] = (
+    "priv_hex",
+    "private_key",
+    "seed",
+    "seed_phrase",
+    "mnemonic",
+    "24_words",
+    "recovery_phrase",
+    "password",
+    "passphrase",
+    "secret_key",
+    "keystore",
+    "kurtarma",
+)
+
+
+def build_strict_tls_context() -> ssl.SSLContext:
+    ctx = ssl.create_default_context()
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.check_hostname = True
+    ctx.verify_mode = ssl.CERT_REQUIRED
+    return ctx
+
+
+def validate_public_rpc_url(url: str, *, allow_loopback: bool = True) -> dict[str, Any]:
+    raw = (url or "").strip()
+    if not raw:
+        return {"ok": False, "error": "RPC_URL_EMPTY"}
+    parsed = urlparse(raw)
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower()
+    if host not in ALLOWED_PUBLIC_RPC_HOSTS:
+        return {"ok": False, "error": f"RPC_HOST_NOT_IN_PUBLIC_ALLOWLIST:{host}"}
+    is_local = host in ("127.0.0.1", "localhost")
+    if is_local:
+        if not allow_loopback:
+            return {"ok": False, "error": "LOOPBACK_RPC_DISABLED"}
+        if scheme not in ("http", "https"):
+            return {"ok": False, "error": f"INVALID_RPC_SCHEME:{scheme}"}
+    else:
+        if scheme != "https":
+            return {"ok": False, "error": "PUBLIC_RPC_REQUIRES_HTTPS_TLS"}
+    return {"ok": True, "url": raw.rstrip("/"), "host": host, "is_local": is_local}
+
+
+def validate_public_miner_rpc_path(path: str) -> dict[str, Any]:
+    clean = (path or "").split("?", 1)[0].strip()
+    for bad in FORBIDDEN_FINANCIAL_OR_PRIVATE_PATHS:
+        if clean.startswith(bad):
+            return {"ok": False, "error": f"FORBIDDEN_NON_MINER_RPC_PATH:{clean}"}
+    if not any(clean == p or clean.startswith(p + "/") for p in ALLOWED_PUBLIC_MINER_RPC_PATHS):
+        return {"ok": False, "error": f"RPC_PATH_NOT_IN_MINER_ALLOWLIST:{clean}"}
+    return {"ok": True, "path": clean}
+
+
+def assert_zero_secret_material(payload: Any) -> dict[str, Any]:
+    """Rejects any dict/string containing private keys, seeds, or 24-word mnemonics."""
+    text = str(payload).lower()
+    for bad in FORBIDDEN_SECRET_FIELDS:
+        if bad in text:
+            return {"ok": False, "error": f"FORBIDDEN_SECRET_MATERIAL_DETECTED:{bad}"}
+    # Detect 12-word or 24-word raw mnemonic strings passed directly
+    if isinstance(payload, str):
+        words = [w for w in payload.strip().split() if w.isalpha()]
+        if len(words) in (12, 24):
+            return {"ok": False, "error": "FORBIDDEN_MNEMONIC_PHRASE_REJECTED"}
+    return {"ok": True}

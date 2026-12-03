@@ -1,0 +1,97 @@
+name: Build and Sign CIDE Miner (Windows x64)
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit-and-test:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout standalone CIDE Miner repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install OSI-audited dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest
+
+      - name: Security & Private Boundary Audit (Zero ag1_testnet_node_product / Zero Private Keys)
+        shell: pwsh
+        run: |
+          $forbidden = Select-String -Path "cide_miner\*.py" -Pattern 'ag1_testnet_node_product|Ed25519PrivateKey|BEGIN PRIVATE KEY|-----BEGIN RSA|100\.64\.60\.' -SimpleMatch:$false
+          if ($forbidden) {
+            Write-Error "FORBIDDEN_PRIVATE_OR_SECRET_REFERENCE_FOUND"
+            $forbidden | Format-Table -AutoSize
+            exit 1
+          }
+          Write-Host "BOUNDARY_AND_SECRET_AUDIT=PASS (0 violations)"
+
+      - name: Run Standalone Miner Unit Tests
+        run: pytest -q
+
+  build-windows-x64:
+    needs: audit-and-test
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies + PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Build Reproducible Unsigned Windows x64 Executable
+        run: |
+          pyinstaller --noconfirm --onefile --windowed --name cide-miner-windows-x64 cide_miner/desktop_app.py
+          certutil -hashfile dist/cide-miner-windows-x64.exe SHA256 > dist/cide-miner-windows-x64.exe.sha256
+
+      - name: Upload Unsigned Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cide-miner-windows-x64-unsigned
+          path: |
+            dist/cide-miner-windows-x64.exe
+            dist/cide-miner-windows-x64.exe.sha256
+
+  # GATED: Remains strictly disabled until SignPath Foundation approves the OSS application
+  # and sets vars.SIGNPATH_FOUNDATION_APPROVED == 'true' with secrets.SIGNPATH_API_TOKEN.
+  signpath-sign:
+    needs: build-windows-x64
+    if: startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_FOUNDATION_APPROVED == 'true'
+    runs-on: windows-latest
+    steps:
+      - name: Download unsigned artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: cide-miner-windows-x64-unsigned
+          path: dist
+
+      - name: Submit signing request to SignPath Foundation
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: 'cide-miner'
+          signing-policy-slug: 'release-signing'
+          github-artifact-id: ${{ steps.upload.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed
