@@ -47,7 +47,7 @@ jobs:
           Write-Host "BOUNDARY_AND_SECRET_AUDIT=PASS (0 violations)"
 
       - name: Run Standalone Miner & Security Gate Tests
-        run: pytest -q
+        run: python -m pytest -q
 
   build-windows-x64:
     needs: audit-and-test

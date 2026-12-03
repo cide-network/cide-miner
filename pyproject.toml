@@ -21,3 +21,7 @@ cide-miner = "cide_miner.desktop_app:main"
 
 [tool.setuptools.packages.find]
 include = ["cide_miner*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
