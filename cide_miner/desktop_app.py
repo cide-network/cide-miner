@@ -776,7 +776,11 @@ def main() -> None:
         return
     if args.headless_smoke:
         ctrl = CIDEPoWPoSManagerController(config_dir=Path(args.config_dir))
-        ctrl.wallet.connect_manual_address(wallet_address="cide_testnet_smoke_wallet", chain_id=ctrl.chain_id)
+        res_w = ctrl.wallet.connect_manual_address(
+            wallet_address="cide1smoke00000000000000000000000000000001",
+            chain_id=ctrl.chain_id,
+        )
+        assert res_w.get("ok"), f"wallet connect failed: {res_w}"
         assert ctrl.start()["ok"]
         time.sleep(0.35)
         st = ctrl.snapshot_status()

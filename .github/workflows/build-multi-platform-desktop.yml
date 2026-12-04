@@ -1,0 +1,361 @@
+name: Build Multi-Platform CIDE Miner Desktop (Unsigned Pre-Release)
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PYTHONHASHSEED: '0'
+  SOURCE_DATE_EPOCH: '1764806400'
+  PIP_DISABLE_PIP_VERSION_CHECK: '1'
+
+jobs:
+  audit-and-test-cross-platform:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-24.04, windows-latest ]
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout standalone CIDE Miner repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.11.9'
+
+      - name: Install hash-pinned OSI-audited dependencies
+        run: |
+          python -m pip install --require-hashes -r requirements.txt
+          python -m pip install --require-hashes -r requirements-build.txt
+
+      - name: Run Standalone Miner & Security Gate Tests
+        run: python -m pytest -q
+
+  build-windows-x64:
+    needs: audit-and-test-cross-platform
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.11.9'
+
+      - name: Install hash-pinned dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --require-hashes -r requirements.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install --require-hashes -r requirements-build.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build Windows x64 EXE & Verify Architecture, Smoke, and Unsigned Status
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --clean --onefile --windowed --name cide-miner-windows-x64 cide_miner/desktop_app.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = "dist/cide-miner-windows-x64.exe"
+          $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path $exe))
+          $peOffset = [System.BitConverter]::ToInt32($bytes, 0x3C)
+          $machine = [System.BitConverter]::ToUInt16($bytes, $peOffset + 4)
+          if ($machine -ne 0x8664) { throw ("EXPECTED_X64_0x8664_GOT_" + $machine.ToString("X4")) }
+          $sig = Get-AuthenticodeSignature -FilePath $exe
+          if ($sig.Status -ne "NotSigned") { throw ("EXPECTED_NOTSIGNED_GOT_" + $sig.Status) }
+          $smokeCfg = Join-Path $env:RUNNER_TEMP "smoke_win_x64"
+          $shotsDir = Join-Path $env:RUNNER_TEMP "shots_win_x64"
+          & $exe --config-dir $smokeCfg --headless-smoke
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $exe --config-dir $smokeCfg --capture-screenshots-dir $shotsDir
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $shotCount = (Get-ChildItem $shotsDir -Filter "*.png").Count
+          if ($shotCount -lt 3) { throw ("GUI_SMOKE_SCREENSHOTS_MISSING:" + $shotCount) }
+          $exeSha = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$exeSha  cide-miner-windows-x64.exe" | Set-Content -Path "dist/cide-miner-windows-x64.exe.sha256" -Encoding ASCII
+          Compress-Archive -Path $exe, "dist/cide-miner-windows-x64.exe.sha256" -DestinationPath "dist/cide-miner-windows-x64-unsigned.zip" -Force
+          $zipSha = (Get-FileHash "dist/cide-miner-windows-x64-unsigned.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$zipSha  cide-miner-windows-x64-unsigned.zip" | Set-Content -Path "dist/cide-miner-windows-x64-unsigned.zip.sha256" -Encoding ASCII
+          @{
+            platform = "windows-x64"
+            os = "Windows 10/11"
+            arch = "x86_64"
+            pe_machine_hex = ("0x" + $machine.ToString("X4"))
+            commit_sha = $env:GITHUB_SHA
+            exe_name = "cide-miner-windows-x64.exe"
+            exe_size_bytes = (Get-Item $exe).Length
+            exe_sha256 = $exeSha
+            package_name = "cide-miner-windows-x64-unsigned.zip"
+            package_size_bytes = (Get-Item "dist/cide-miner-windows-x64-unsigned.zip").Length
+            package_sha256 = $zipSha
+            signing_status = "NotSigned (SignPath Foundation approval pending)"
+            headless_smoke_pass = $true
+            gui_launch_and_clean_shutdown_pass = $true
+            gui_screenshots_captured = $shotCount
+          } | ConvertTo-Json -Depth 4 | Set-Content -Path "dist/windows-x64-metadata.json" -Encoding UTF8
+
+      - name: Upload Windows x64 Unsigned Artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cide-miner-windows-x64-unsigned-multi
+          path: |
+            dist/cide-miner-windows-x64-unsigned.zip
+            dist/cide-miner-windows-x64-unsigned.zip.sha256
+            dist/cide-miner-windows-x64.exe.sha256
+            dist/windows-x64-metadata.json
+
+  build-windows-arm64:
+    needs: audit-and-test-cross-platform
+    runs-on: windows-11-arm
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Native ARM64 Python 3.11
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.11.9'
+          architecture: 'arm64'
+
+      - name: Install hash-pinned ARM64 dependencies
+        shell: pwsh
+        run: |
+          python -c "import platform; print('PY_ARCH=', platform.machine())"
+          python -m pip install --require-hashes -r requirements.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install --require-hashes -r requirements-build.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build Windows ARM64 EXE & Verify Architecture, Smoke, and Unsigned Status
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --clean --onefile --windowed --name cide-miner-windows-arm64 cide_miner/desktop_app.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = "dist/cide-miner-windows-arm64.exe"
+          $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path $exe))
+          $peOffset = [System.BitConverter]::ToInt32($bytes, 0x3C)
+          $machine = [System.BitConverter]::ToUInt16($bytes, $peOffset + 4)
+          if ($machine -ne 0xAA64) { throw ("EXPECTED_ARM64_0xAA64_GOT_" + $machine.ToString("X4")) }
+          $sig = Get-AuthenticodeSignature -FilePath $exe
+          if ($sig.Status -ne "NotSigned") { throw ("EXPECTED_NOTSIGNED_GOT_" + $sig.Status) }
+          $smokeCfg = Join-Path $env:RUNNER_TEMP "smoke_win_arm64"
+          $shotsDir = Join-Path $env:RUNNER_TEMP "shots_win_arm64"
+          & $exe --config-dir $smokeCfg --headless-smoke
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $exe --config-dir $smokeCfg --capture-screenshots-dir $shotsDir
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $shotCount = (Get-ChildItem $shotsDir -Filter "*.png").Count
+          if ($shotCount -lt 3) { throw ("GUI_SMOKE_SCREENSHOTS_MISSING:" + $shotCount) }
+          $exeSha = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$exeSha  cide-miner-windows-arm64.exe" | Set-Content -Path "dist/cide-miner-windows-arm64.exe.sha256" -Encoding ASCII
+          Compress-Archive -Path $exe, "dist/cide-miner-windows-arm64.exe.sha256" -DestinationPath "dist/cide-miner-windows-arm64-unsigned.zip" -Force
+          $zipSha = (Get-FileHash "dist/cide-miner-windows-arm64-unsigned.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$zipSha  cide-miner-windows-arm64-unsigned.zip" | Set-Content -Path "dist/cide-miner-windows-arm64-unsigned.zip.sha256" -Encoding ASCII
+          @{
+            platform = "windows-arm64"
+            os = "Windows 11 ARM64"
+            arch = "arm64"
+            pe_machine_hex = ("0x" + $machine.ToString("X4"))
+            commit_sha = $env:GITHUB_SHA
+            exe_name = "cide-miner-windows-arm64.exe"
+            exe_size_bytes = (Get-Item $exe).Length
+            exe_sha256 = $exeSha
+            package_name = "cide-miner-windows-arm64-unsigned.zip"
+            package_size_bytes = (Get-Item "dist/cide-miner-windows-arm64-unsigned.zip").Length
+            package_sha256 = $zipSha
+            signing_status = "NotSigned (SignPath Foundation approval pending)"
+            headless_smoke_pass = $true
+            gui_launch_and_clean_shutdown_pass = $true
+            gui_screenshots_captured = $shotCount
+          } | ConvertTo-Json -Depth 4 | Set-Content -Path "dist/windows-arm64-metadata.json" -Encoding UTF8
+
+      - name: Upload Windows ARM64 Unsigned Artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cide-miner-windows-arm64-unsigned
+          path: |
+            dist/cide-miner-windows-arm64-unsigned.zip
+            dist/cide-miner-windows-arm64-unsigned.zip.sha256
+            dist/cide-miner-windows-arm64.exe.sha256
+            dist/windows-arm64-metadata.json
+
+  build-linux-x86_64:
+    needs: audit-and-test-cross-platform
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install Qt6 XCB/EGL runtime libs and xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libegl1 libgl1 libxcb-cursor0 libxcb-xinerama0 libxcb-icccm4 \
+            libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 \
+            libxkbcommon-x11-0 libdbus-1-3 libfontconfig1 xvfb file
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.11.9'
+
+      - name: Install hash-pinned Linux x86_64 dependencies
+        run: |
+          python -m pip install --require-hashes -r requirements.txt
+          python -m pip install --require-hashes -r requirements-build.txt
+
+      - name: Build Linux x86_64 AppImage & Run Smoke + Xvfb GUI Tests
+        run: |
+          set -euo pipefail
+          pyinstaller --noconfirm --clean --onedir --windowed --name cide-miner cide_miner/desktop_app.py
+          mkdir -p AppDir/usr/bin AppDir/usr/share/icons/hicolor/256x256/apps
+          cp -r dist/cide-miner/* AppDir/usr/bin/
+          python -c "from pathlib import Path; from cide_miner.cide_branding import generate_cide_logo_png_bytes; data = generate_cide_logo_png_bytes(256); Path('AppDir/cide-miner.png').write_bytes(data); Path('AppDir/usr/share/icons/hicolor/256x256/apps/cide-miner.png').write_bytes(data)"
+          cat > AppDir/cide-miner.desktop << 'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=CIDE Miner
+          Comment=Standalone non-custodial CIDE Network PoW/PoS desktop miner
+          Exec=cide-miner
+          Icon=cide-miner
+          Categories=Utility;Development;
+          Terminal=false
+          EOF
+          cat > AppDir/AppRun << 'EOF'
+          #!/bin/sh
+          HERE="$(dirname "$(readlink -f "${0}")")"
+          exec "${HERE}/usr/bin/cide-miner" "$@"
+          EOF
+          chmod +x AppDir/AppRun AppDir/usr/bin/cide-miner
+
+          curl -fSL -o appimagetool.AppImage https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          echo "e8c1169c4af66c3184d7ee110713d4be04befe671fa358e2c1591ee840553b03  appimagetool.AppImage" | sha256sum -c -
+          chmod +x appimagetool.AppImage
+          ARCH=x86_64 ./appimagetool.AppImage --appimage-extract-and-run AppDir dist/cide-miner-linux-x86_64-unsigned.AppImage
+          chmod +x dist/cide-miner-linux-x86_64-unsigned.AppImage
+
+          file dist/cide-miner-linux-x86_64-unsigned.AppImage | grep -qi "ELF 64-bit.*x86-64"
+          ./dist/cide-miner-linux-x86_64-unsigned.AppImage --appimage-extract-and-run --version
+          ./dist/cide-miner-linux-x86_64-unsigned.AppImage --appimage-extract-and-run --config-dir "$RUNNER_TEMP/smoke_lin" --headless-smoke
+          QT_QPA_PLATFORM=xcb xvfb-run -a ./dist/cide-miner-linux-x86_64-unsigned.AppImage --appimage-extract-and-run --config-dir "$RUNNER_TEMP/smoke_lin" --capture-screenshots-dir "$RUNNER_TEMP/shots_lin"
+          SHOT_COUNT=$(ls -1 "$RUNNER_TEMP/shots_lin"/*.png | wc -l)
+          test "$SHOT_COUNT" -ge 3
+
+          PKG_SHA=$(sha256sum dist/cide-miner-linux-x86_64-unsigned.AppImage | awk '{print $1}')
+          PKG_SIZE=$(stat -c%s dist/cide-miner-linux-x86_64-unsigned.AppImage)
+          echo "${PKG_SHA}  cide-miner-linux-x86_64-unsigned.AppImage" > dist/cide-miner-linux-x86_64-unsigned.AppImage.sha256
+          python - << PY
+          import json, os
+          meta = {
+              "platform": "linux-x86_64",
+              "os": "Linux x86_64 (AppImage)",
+              "arch": "x86_64",
+              "commit_sha": os.environ["GITHUB_SHA"],
+              "package_name": "cide-miner-linux-x86_64-unsigned.AppImage",
+              "package_size_bytes": int("${PKG_SIZE}"),
+              "package_sha256": "${PKG_SHA}",
+              "signing_status": "Unsigned (No GPG/AppImage signature attached)",
+              "headless_smoke_pass": True,
+              "gui_launch_and_clean_shutdown_pass": True,
+              "gui_screenshots_captured": int("${SHOT_COUNT}"),
+          }
+          with open("dist/linux-x86_64-metadata.json", "w", encoding="utf-8") as f:
+              json.dump(meta, f, indent=2)
+          PY
+
+      - name: Upload Linux x86_64 AppImage Artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cide-miner-linux-x86_64-unsigned
+          path: |
+            dist/cide-miner-linux-x86_64-unsigned.AppImage
+            dist/cide-miner-linux-x86_64-unsigned.AppImage.sha256
+            dist/linux-x86_64-metadata.json
+
+  build-macos-arm64:
+    needs: audit-and-test-cross-platform
+    runs-on: macos-15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Python 3.11 (arm64)
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.11.9'
+
+      - name: Install hash-pinned macOS arm64 dependencies
+        run: |
+          python -c "import platform; print('PY_ARCH=', platform.machine())"
+          python -m pip install --require-hashes -r requirements.txt
+          python -m pip install --require-hashes -r requirements-build.txt
+
+      - name: Build macOS Apple Silicon (arm64) DMG & Run Smoke + GUI Tests
+        run: |
+          set -euo pipefail
+          pyinstaller --noconfirm --clean --onedir --windowed --name "CIDE Miner" cide_miner/desktop_app.py
+          APP_BIN="dist/CIDE Miner.app/Contents/MacOS/CIDE Miner"
+          file "$APP_BIN" | grep -qi "arm64"
+          lipo -info "$APP_BIN"
+
+          "$APP_BIN" --version
+          "$APP_BIN" --config-dir "$RUNNER_TEMP/smoke_mac" --headless-smoke
+          "$APP_BIN" --config-dir "$RUNNER_TEMP/smoke_mac" --capture-screenshots-dir "$RUNNER_TEMP/shots_mac"
+          SHOT_COUNT=$(ls -1 "$RUNNER_TEMP/shots_mac"/*.png | wc -l)
+          test "$SHOT_COUNT" -ge 3
+
+          mkdir -p dmg_staging
+          cp -R "dist/CIDE Miner.app" dmg_staging/
+          ln -s /Applications dmg_staging/Applications
+          hdiutil create -volname "CIDE Miner" -srcfolder dmg_staging -ov -format UDZO dist/cide-miner-macos-arm64-unsigned.dmg
+          hdiutil attach dist/cide-miner-macos-arm64-unsigned.dmg -mountpoint /tmp/cide_dmg_verify -nobrowse -readonly
+          test -x "/tmp/cide_dmg_verify/CIDE Miner.app/Contents/MacOS/CIDE Miner"
+          hdiutil detach /tmp/cide_dmg_verify
+
+          PKG_SHA=$(shasum -a 256 dist/cide-miner-macos-arm64-unsigned.dmg | awk '{print $1}')
+          PKG_SIZE=$(stat -f%z dist/cide-miner-macos-arm64-unsigned.dmg)
+          echo "${PKG_SHA}  cide-miner-macos-arm64-unsigned.dmg" > dist/cide-miner-macos-arm64-unsigned.dmg.sha256
+          python - << PY
+          import json, os
+          meta = {
+              "platform": "macos-arm64",
+              "os": "macOS 15 Apple Silicon (DMG)",
+              "arch": "arm64",
+              "commit_sha": os.environ["GITHUB_SHA"],
+              "package_name": "cide-miner-macos-arm64-unsigned.dmg",
+              "package_size_bytes": int("${PKG_SIZE}"),
+              "package_sha256": "${PKG_SHA}",
+              "signing_status": "Unsigned / Not Notarized (Ad-hoc/Developer ID signing & Apple notarization not applied)",
+              "headless_smoke_pass": True,
+              "gui_launch_and_clean_shutdown_pass": True,
+              "gui_screenshots_captured": int("${SHOT_COUNT}"),
+              "dmg_mount_verified": True,
+          }
+          with open("dist/macos-arm64-metadata.json", "w", encoding="utf-8") as f:
+              json.dump(meta, f, indent=2)
+          PY
+
+      - name: Upload macOS arm64 DMG Artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cide-miner-macos-arm64-unsigned
+          path: |
+            dist/cide-miner-macos-arm64-unsigned.dmg
+            dist/cide-miner-macos-arm64-unsigned.dmg.sha256
+            dist/macos-arm64-metadata.json

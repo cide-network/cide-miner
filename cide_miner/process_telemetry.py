@@ -3,8 +3,12 @@ from __future__ import annotations
 
 import ctypes
 import os
-from ctypes import wintypes
 from typing import Any
+
+if os.name == "nt":
+    from ctypes import wintypes
+else:
+    wintypes = None  # type: ignore[assignment]
 
 
 def _open_win_process_handle(pid: int | None = None) -> tuple[Any, int, bool]:
