@@ -288,7 +288,7 @@ jobs:
 
   build-macos-arm64:
     needs: audit-and-test-cross-platform
-    runs-on: macos-15
+    runs-on: macos-14
     permissions:
       contents: read
     steps:
