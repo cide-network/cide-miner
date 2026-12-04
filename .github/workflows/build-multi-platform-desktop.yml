@@ -75,10 +75,10 @@ jobs:
           if ($sig.Status -ne "NotSigned") { throw ("EXPECTED_NOTSIGNED_GOT_" + $sig.Status) }
           $smokeCfg = Join-Path $env:RUNNER_TEMP "smoke_win_x64"
           $shotsDir = Join-Path $env:RUNNER_TEMP "shots_win_x64"
-          & $exe --config-dir $smokeCfg --headless-smoke
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $exe --config-dir $smokeCfg --capture-screenshots-dir $shotsDir
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $p1 = Start-Process -FilePath (Resolve-Path $exe) -ArgumentList @("--config-dir", $smokeCfg, "--headless-smoke") -Wait -PassThru
+          if ($p1.ExitCode -ne 0) { throw ("HEADLESS_SMOKE_FAILED_EXIT_" + $p1.ExitCode) }
+          $p2 = Start-Process -FilePath (Resolve-Path $exe) -ArgumentList @("--config-dir", $smokeCfg, "--capture-screenshots-dir", $shotsDir) -Wait -PassThru
+          if ($p2.ExitCode -ne 0) { throw ("GUI_SMOKE_FAILED_EXIT_" + $p2.ExitCode) }
           $shotCount = (Get-ChildItem $shotsDir -Filter "*.png").Count
           if ($shotCount -lt 3) { throw ("GUI_SMOKE_SCREENSHOTS_MISSING:" + $shotCount) }
           $exeSha = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -152,10 +152,10 @@ jobs:
           if ($sig.Status -ne "NotSigned") { throw ("EXPECTED_NOTSIGNED_GOT_" + $sig.Status) }
           $smokeCfg = Join-Path $env:RUNNER_TEMP "smoke_win_arm64"
           $shotsDir = Join-Path $env:RUNNER_TEMP "shots_win_arm64"
-          & $exe --config-dir $smokeCfg --headless-smoke
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $exe --config-dir $smokeCfg --capture-screenshots-dir $shotsDir
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $p1 = Start-Process -FilePath (Resolve-Path $exe) -ArgumentList @("--config-dir", $smokeCfg, "--headless-smoke") -Wait -PassThru
+          if ($p1.ExitCode -ne 0) { throw ("HEADLESS_SMOKE_FAILED_EXIT_" + $p1.ExitCode) }
+          $p2 = Start-Process -FilePath (Resolve-Path $exe) -ArgumentList @("--config-dir", $smokeCfg, "--capture-screenshots-dir", $shotsDir) -Wait -PassThru
+          if ($p2.ExitCode -ne 0) { throw ("GUI_SMOKE_FAILED_EXIT_" + $p2.ExitCode) }
           $shotCount = (Get-ChildItem $shotsDir -Filter "*.png").Count
           if ($shotCount -lt 3) { throw ("GUI_SMOKE_SCREENSHOTS_MISSING:" + $shotCount) }
           $exeSha = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
